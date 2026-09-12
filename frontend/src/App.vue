@@ -9,14 +9,42 @@
         <div class="bg-slate-800 rounded-lg p-4 border border-slate-700">
           <div class="flex items-center justify-between mb-3">
             <h3 class="text-sm font-bold text-slate-400">SQL 编辑器</h3>
-            <div class="flex gap-2">
+            <div class="flex gap-2 items-center">
+              <button @click="store.diagnosticMode = !store.diagnosticMode"
+                :class="['text-xs rounded px-2 py-1 border transition-all', store.diagnosticMode ? 'bg-cyan-900/40 border-cyan-600 text-cyan-300' : 'bg-slate-900 border-slate-600 text-slate-500 hover:text-slate-300']">
+                🩺 诊断模式{{ store.diagnosticMode ? '·开' : '·关' }}
+              </button>
               <select @change="(e) => { store.sql = SQL_TEMPLATES[+(e.target as HTMLSelectElement).value].sql }" class="text-xs bg-slate-900 border border-slate-600 rounded px-2 py-1 text-slate-300">
                 <option v-for="(t, i) in SQL_TEMPLATES" :key="i" :value="i">{{ t.name }}</option>
               </select>
             </div>
           </div>
-          <textarea v-model="store.sql" rows="12" class="w-full bg-slate-900 border border-slate-600 rounded px-3 py-2 text-sm font-mono text-green-400 focus:outline-none focus:border-cyan-500 resize-none"></textarea>
+          <textarea ref="editorRef" v-model="store.sql" rows="12" class="w-full bg-slate-900 border border-slate-600 rounded px-3 py-2 text-sm font-mono text-green-400 focus:outline-none focus:border-cyan-500 resize-none"></textarea>
           <button @click="store.analyze" class="w-full mt-3 py-2 bg-cyan-600 hover:bg-cyan-500 rounded text-sm font-bold">分析查询</button>
+        </div>
+        <div v-if="store.diagnosticMode" class="bg-slate-800 rounded-lg p-4 border border-slate-700">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-bold text-slate-400">异常语句诊断</h3>
+            <span v-if="store.diagnostics.length" class="text-xs">
+              <span v-if="store.errorCount" class="text-red-400 font-bold">{{ store.errorCount }} 错误</span>
+              <span v-if="store.errorCount && store.warningCount" class="text-slate-600"> · </span>
+              <span v-if="store.warningCount" class="text-yellow-400 font-bold">{{ store.warningCount }} 警告</span>
+            </span>
+          </div>
+          <div v-if="!store.diagnostics.length" class="text-xs text-green-400 bg-green-900/20 border border-green-700 rounded p-2">✓ 未发现明显问题</div>
+          <div v-else class="space-y-1 max-h-64 overflow-y-auto">
+            <div v-for="(d, i) in store.diagnostics" :key="i" @click="locateDiagnostic(d)"
+              :class="['cursor-pointer text-xs flex items-start gap-2 rounded border p-2 transition-all hover:brightness-125', d.severity === 'error' ? 'bg-red-900/30 border-red-700' : 'bg-yellow-900/20 border-yellow-700']"
+              title="点击定位到编辑器中的出错位置">
+              <span :class="d.severity === 'error' ? 'text-red-400' : 'text-yellow-400'">{{ d.severity === 'error' ? '✖' : '⚠' }}</span>
+              <div class="flex-1">
+                <div :class="d.severity === 'error' ? 'text-red-300' : 'text-yellow-300'">
+                  <span class="text-slate-500 font-mono">第{{ d.line }}行 第{{ d.column }}列</span> · {{ d.message }}
+                </div>
+                <div class="text-slate-500 mt-0.5">→ 修正方向：{{ d.fix }}</div>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="bg-slate-800 rounded-lg p-4 border border-slate-700">
           <h3 class="text-sm font-bold text-slate-400 mb-3">数据库 Schema</h3>
@@ -39,6 +67,9 @@
         </div>
       </div>
       <div class="lg:w-3/5 space-y-4">
+        <div v-if="store.hasErrors" class="bg-red-900/30 border border-red-700 rounded-lg p-3 text-xs text-red-300">
+          ✖ 检测到 {{ store.errorCount }} 个语法错误，以下解析结果可能不准确 —— 请先在左侧「异常语句诊断」面板中定位并修复问题
+        </div>
         <div v-if="store.parsed" class="bg-slate-800 rounded-lg p-4 border border-slate-700">
           <h3 class="text-sm font-bold text-slate-400 mb-3">查询解析结果</h3>
           <div class="grid grid-cols-4 gap-3 text-sm mb-4">
@@ -75,9 +106,21 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, defineComponent, h } from 'vue'
 import { useSQLStore, SQL_TEMPLATES, SCHEMA_TABLES } from './store/sql'
+import type { Diagnostic } from './store/diagnostics'
 
 const store = useSQLStore()
 const erCanvasRef = ref<HTMLCanvasElement | null>(null)
+const editorRef = ref<HTMLTextAreaElement | null>(null)
+
+// 点击诊断项，将光标定位到编辑器中的出错位置并选中问题片段
+function locateDiagnostic(d: Diagnostic) {
+  const el = editorRef.value
+  if (!el) return
+  el.focus()
+  el.setSelectionRange(d.start, Math.min(d.start + Math.max(d.length, 1), el.value.length))
+  const lineHeight = 20
+  el.scrollTop = Math.max(0, (d.line - 3) * lineHeight)
+}
 
 const PlanNode = defineComponent({
   props: { node: Object, depth: Number },
@@ -162,5 +205,7 @@ function drawER() {
 }
 
 onMounted(() => { store.analyze(); setTimeout(drawER, 200) })
+// 输入时实时诊断，语句不完整也能立即给出定位提示
+watch(() => store.sql, () => store.analyze())
 watch(() => store.parsed, () => setTimeout(drawER, 100), { deep: true })
 </script>
